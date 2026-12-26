@@ -25,7 +25,7 @@ def integer(value,minimum=0):
 
 def plan(spec):
     """Return a proposed wave, never dispatch tasks or infer permission."""
-    if not isinstance(spec,dict) or set(spec) not in (TOP,TOP|{"uncertain"}):
+    if not isinstance(spec,dict) or not TOP<=set(spec)<=TOP|{"uncertain","capability_ceiling"}:
         return invalid("Input must contain exactly the documented top-level fields.")
     if not integer(spec["remaining_budget"]):
         return invalid("Remaining allocation budget must be a nonnegative integer.")
@@ -46,6 +46,11 @@ def plan(spec):
         if w["id"] in workers:
             return invalid("Duplicate worker ID.")
         workers[w["id"]]=w
+    declared={w:set(worker["capabilities"]) for w,worker in workers.items()}
+    ceiling=spec.get("capability_ceiling",declared)
+    if "capability_ceiling" in spec and (not isinstance(ceiling,dict) or set(ceiling)!=workers.keys() or any(not labels(v) for v in ceiling.values())):
+        return invalid("Capability ceiling must contain exactly one valid label list per worker.")
+    effective={w:declared[w]&set(ceiling[w]) for w in workers}
     if any(not set(t["depends_on"])<=tasks.keys() for t in tasks.values()):
         return invalid("Unknown task dependency.")
     order=[]
@@ -75,6 +80,8 @@ def plan(spec):
     for t,w in running.items():
         if w not in workers or load[w]>workers[w]["slots"] or not set(tasks[t]["requires"])<=set(workers[w]["capabilities"]):
             return invalid("Running assignment exceeds known worker capability or slots.")
+        if not set(tasks[t]["requires"])<=effective[w]:
+            return invalid("Running assignment conflicts with current capability ceiling; reconcile independently before proposing new work.")
     failed=set(terminal)
     for t in order:
         if set(tasks[t]["depends_on"])&failed:
@@ -94,15 +101,18 @@ def plan(spec):
             blocked[t]="WAIT_RECONCILIATION";continue
         if not set(task["depends_on"])<=accepted:
             blocked[t]="WAIT_DEPENDENCY";continue
-        capable=[w for w in workers if set(task["requires"])<=set(workers[w]["capabilities"])]
+        capable=[w for w in workers if set(task["requires"])<=declared[w]]
         if not capable:
             blocked[t]="NO_CAPABILITY";continue
+        capable=[w for w in capable if set(task["requires"])<=effective[w]]
+        if not capable:
+            blocked[t]="CAPABILITY_CEILING";continue
         if task["cost"]>remaining:
             blocked[t]="BUDGET";continue
         available=[w for w in capable if load[w]<workers[w]["slots"]]
         if not available:
             blocked[t]="CAPACITY";continue
-        chosen=min(available,key=lambda w:(len(workers[w]["capabilities"]),load[w],w))
+        chosen=min(available,key=lambda w:(len(effective[w]),load[w],w))
         assignments.append({"task_id":t,"worker_id":chosen,"cost":task["cost"]})
         remaining-=task["cost"]
         load[chosen]+=1

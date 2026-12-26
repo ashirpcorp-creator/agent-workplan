@@ -18,7 +18,7 @@ The example proposes two independent tasks across two workers; the final report 
 
 ## Input contract
 
-Use a JSON object containing exactly these fields (`uncertain` is optional, defaults to an empty list):
+Use a JSON object containing exactly these fields (`uncertain` and `capability_ceiling` are optional):
 
 | Field | Contract |
 | --- | --- |
@@ -28,9 +28,10 @@ Use a JSON object containing exactly these fields (`uncertain` is optional, defa
 | uncertain (optional) | Task IDs with unresolved outcomes; never reassign automatically and hold descendants until independent reconciliation |
 | terminal | Task IDs whose work was finally rejected/cancelled; descendants cannot be assigned |
 | running | Object mapping in-flight task IDs to exact worker IDs |
+| capability_ceiling (optional) | Supervisor-supplied object mapping every exact worker ID to unique allowed capability labels; the effective labels are the intersection of declarations and ceiling; never adds labels or grants access |
 | remaining_budget | Nonnegative integer allocation budget already excluding reserved running work |
 
-IDs and capability labels use letters, numbers, dot, underscore, hyphen or colon; IDs begin with a letter or number, maximum 128 characters. Nothing in a task configuration is executed. Capability labels describe eligibility, not permission grants. A malformed or contradictory input returns INVALID with exit status 2.
+IDs and capability labels use letters, numbers, dot, underscore, hyphen or colon; IDs begin with a letter or number, maximum 128 characters. Nothing in a task configuration is executed. Capability labels describe eligibility, not permission grants. A malformed or contradictory input returns INVALID with exit status 2. If `capability_ceiling` is provided, missing or unknown workers and malformed lists fail closed. Tasks with declared workers but no effective matching capability remain blocked as `CAPABILITY_CEILING`. An existing running task conflicting with the ceiling makes the whole proposal INVALID for independent reconciliation; the planner never terminates active work. Omitting the field preserves the original behavior.
 
 ## How it works
 
@@ -53,7 +54,15 @@ python agent_workplan.py example.json --expected-only > expected.json
 python ../local-ai-receipt-check/receipt_check.py reviewed.jsonl --expected expected.json
 ```
 
-[Skill Manifest Preflight](https://github.com/ashirpcorp-creator/skill-manifest-preflight) is a separate metadata screening tool for proposed agent tools. Neither project grants or transfers access.
+[Skill Manifest Preflight](https://github.com/ashirpcorp-creator/skill-manifest-preflight) is a separate metadata screening tool for proposed agent tools. Neither project grants or transfers access. Treat its `REVIEW_REQUIRED` and `ELEVATED_REVIEW_REQUIRED` as review requirements, not approval, even though both exit with code 0. Build a `capability_ceiling` only from the supervisor’s independently authorized capability snapshot, never by copying manifest declarations or the preflight exit code. The ceiling is an additional scheduling restriction, not a trusted OS or service permission boundary.
+
+### Skill review handoff (synthetic)
+
+```sh
+python examples/demo_capability_ceiling.py ../skill-manifest-preflight/preflight.py
+```
+
+The demo runs the trusted sibling checker on a fictional manifest declaring workspace reads and shell execution. Its zero exit code still requires elevated review; a separate synthetic supervisor ceiling allows only workspace reads. The planner proposes inspection but blocks the shell task. Nothing is installed, fetched, or executed from the manifest.
 
 ### Windows PowerShell 5.1
 

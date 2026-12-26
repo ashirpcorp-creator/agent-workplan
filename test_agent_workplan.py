@@ -140,5 +140,42 @@ class PlannerTests(unittest.TestCase):
         x=spec([task("a"),task("b"),task("c",("a","b"))])
         x["terminal"]=["a"];x["uncertain"]=["b"]
         self.assertEqual(plan(x)["blocked"]["c"],"FAILED_DEPENDENCY")
+
+class CapabilityCeilingTests(unittest.TestCase):
+    def test_denies_unreviewed_declared_capability(self):
+        x=spec([task("a",caps=("read_workspace",)),task("b",caps=("shell_execute",))],
+               [worker("w",("read_workspace","shell_execute"),2)])
+        x["capability_ceiling"]={"w":["read_workspace"]}
+        r=plan(x)
+        self.assertEqual(r["expected_task_ids"],["a"])
+        self.assertEqual(r["blocked"]["b"],"CAPABILITY_CEILING")
+        self.assertFalse(r["authorization_granted"])
+    def test_ceiling_never_adds_capability(self):
+        x=spec([task("a",caps=("shell_execute",))])
+        x["capability_ceiling"]={"w":["text","shell_execute"]}
+        r=plan(x);self.assertEqual(r["status"],"BLOCKED")
+        self.assertEqual(r["blocked"]["a"],"NO_CAPABILITY")
+    def test_empty_worker_ceiling_allows_capability_free_task_only(self):
+        x=spec([task("a"),task("b",caps=())])
+        x["capability_ceiling"]={"w":[]}
+        self.assertEqual(plan(x)["expected_task_ids"],["b"])
+        self.assertEqual(plan(x)["blocked"]["a"],"CAPABILITY_CEILING")
+    def test_invalid_snapshot_fails_closed(self):
+        for ceiling in ({},{"other":["text"]},{"w":"text"},{"w":["text","text"]},None):
+            with self.subTest(ceiling=ceiling):
+                x=spec();x["capability_ceiling"]=ceiling
+                self.assertEqual(plan(x)["status"],"INVALID")
+    def test_conflicting_running_snapshot_holds_no_new_assignments(self):
+        x=spec([task("a"),task("b",caps=())],[worker("w",slots=2)])
+        x["running"]={"a":"w"};x["capability_ceiling"]={"w":[]}
+        before=copy.deepcopy(x);r=plan(x)
+        self.assertEqual(r["status"],"INVALID")
+        self.assertIn("running",r["reason"].lower())
+        self.assertEqual(r["expected_task_ids"],[])
+        self.assertEqual(x,before)
+    def test_older_snapshots_unchanged(self):
+        x=spec();y=copy.deepcopy(x);y["capability_ceiling"]={"w":["text"]}
+        self.assertEqual(plan(x),plan(y))
+
 if __name__=="__main__":
     unittest.main()
