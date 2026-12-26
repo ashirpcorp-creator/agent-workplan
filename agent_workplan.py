@@ -25,7 +25,7 @@ def integer(value,minimum=0):
 
 def plan(spec):
     """Return a proposed wave, never dispatch tasks or infer permission."""
-    if not isinstance(spec,dict) or set(spec)!=TOP:
+    if not isinstance(spec,dict) or set(spec) not in (TOP,TOP|{"uncertain"}):
         return invalid("Input must contain exactly the documented top-level fields.")
     if not integer(spec["remaining_budget"]):
         return invalid("Remaining allocation budget must be a nonnegative integer.")
@@ -58,17 +58,19 @@ def plan(spec):
         order.extend(layer)
         ordered.update(layer)
         todo.difference_update(layer)
-    if not labels(spec["accepted"]) or not labels(spec["terminal"]) or not isinstance(spec["running"],dict):
+    if not labels(spec["accepted"]) or not labels(spec["terminal"]) or not labels(spec.get("uncertain",[])) or not isinstance(spec["running"],dict):
         return invalid("Invalid state.")
     accepted,terminal=set(spec["accepted"]),set(spec["terminal"])
+    uncertain=set(spec.get("uncertain",[]))
     running=spec["running"]
     if any(not ident(t) or not ident(w) for t,w in running.items()):
         return invalid("Invalid running assignment.")
     rs=set(running)
-    if not (accepted|terminal|rs)<=tasks.keys() or accepted&terminal or accepted&rs or terminal&rs:
+    states=(accepted,terminal,rs,uncertain)
+    if not set().union(*states)<=tasks.keys() or any(a&b for i,a in enumerate(states) for b in states[i+1:]):
         return invalid("Unknown or overlapping task states.")
-    if any(not set(tasks[t]["depends_on"])<=accepted for t in accepted|rs):
-        return invalid("Accepted/running task has unaccepted prerequisites.")
+    if any(not set(tasks[t]["depends_on"])<=accepted for t in accepted|rs|uncertain):
+        return invalid("Accepted/running/uncertain task has unaccepted prerequisites.")
     load=Counter(running.values())
     for t,w in running.items():
         if w not in workers or load[w]>workers[w]["slots"] or not set(tasks[t]["requires"])<=set(workers[w]["capabilities"]):
@@ -77,6 +79,10 @@ def plan(spec):
     for t in order:
         if set(tasks[t]["depends_on"])&failed:
             failed.add(t)
+    unresolved=set(uncertain)
+    for t in order:
+        if set(tasks[t]["depends_on"])&unresolved:
+            unresolved.add(t)
     remaining=spec["remaining_budget"]
     assignments=[]
     blocked={}
@@ -84,6 +90,8 @@ def plan(spec):
         task=tasks[t]
         if t in failed:
             blocked[t]="FAILED_DEPENDENCY";continue
+        if t in unresolved:
+            blocked[t]="WAIT_RECONCILIATION";continue
         if not set(task["depends_on"])<=accepted:
             blocked[t]="WAIT_DEPENDENCY";continue
         capable=[w for w in workers if set(task["requires"])<=set(workers[w]["capabilities"])]

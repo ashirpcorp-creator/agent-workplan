@@ -106,5 +106,39 @@ class PlannerTests(unittest.TestCase):
             r=subprocess.run([sys.executable,str(script),str(p),"--expected-only"],capture_output=True,text=True)
             self.assertEqual(r.returncode,0)
             self.assertEqual(json.loads(r.stdout),["a"])
+    def test_uncertain_not_redispatched(self):
+        x=spec();x["uncertain"]=["a"]
+        r=plan(x)
+        self.assertEqual(r["status"],"BLOCKED")
+        self.assertEqual(r["expected_task_ids"],[])
+        self.assertEqual(r["blocked"],{"a":"WAIT_RECONCILIATION","b":"WAIT_RECONCILIATION"})
+    def test_uncertain_transitive_hold(self):
+        x=spec([task("a"),task("b",("a",)),task("c",("b",))]);x["uncertain"]=["a"]
+        self.assertEqual(plan(x)["blocked"],{k:"WAIT_RECONCILIATION" for k in ("a","b","c")})
+    def test_unrelated_work_continues(self):
+        x=spec([task("a"),task("b",("a",)),task("independent")]);x["uncertain"]=["a"]
+        self.assertEqual(plan(x)["expected_task_ids"],["independent"])
+    def test_reconciled_state_unlocks(self):
+        x=spec();x["uncertain"]=["a"]
+        self.assertEqual(plan(x)["expected_task_ids"],[])
+        x["uncertain"]=[];x["accepted"]=["a"]
+        self.assertEqual(plan(x)["expected_task_ids"],["b"])
+    def test_no_overlap_uncertain(self):
+        for field,value in (("accepted",["a"]),("terminal",["a"]),("running",{"a":"w"})):
+            with self.subTest(field=field):
+                x=spec();x["uncertain"]=["a"];x[field]=value
+                self.assertEqual(plan(x)["status"],"INVALID")
+    def test_uncertain_missing_dependency(self):
+        x=spec();x["uncertain"]=["b"]
+        self.assertEqual(plan(x)["status"],"INVALID")
+    def test_bad_uncertain_input(self):
+        for v in (["missing"],["a","a"],"a",None):
+            with self.subTest(v=v):
+                x=spec();x["uncertain"]=v
+                self.assertEqual(plan(x)["status"],"INVALID")
+    def test_failed_precedence(self):
+        x=spec([task("a"),task("b"),task("c",("a","b"))])
+        x["terminal"]=["a"];x["uncertain"]=["b"]
+        self.assertEqual(plan(x)["blocked"]["c"],"FAILED_DEPENDENCY")
 if __name__=="__main__":
     unittest.main()
