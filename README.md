@@ -1,2 +1,61 @@
-# agent-workplan
-Offline capability-scoped task DAG planning for agent teams, dependency gates, slot/budget allocation, and verifiable receipt manifests.
+# Agent Workplan
+
+A small, model-agnostic, offline coordination component for agent teams. It turns a task dependency graph, worker capabilities, current task states, and a remaining allocation budget into a deterministic **proposed next wave**. No model vendor, network service or token is required.
+
+Large agent harnesses can execute agents, retain memory and run tools. Agent Workplan deliberately concentrates on one narrower problem: deciding what is eligible to be assigned next, explicitly reporting blockers, and exporting the exact task IDs that a supervisor must verify. It is not a fork, clone, or complete runtime.
+
+## Quick start
+
+Python 3.9+; standard library only.
+
+```sh
+python agent_workplan.py example.json
+python agent_workplan.py example.json --expected-only
+python -m unittest -v
+```
+
+The example proposes two independent tasks across two workers; the final report stays blocked until their dependencies are accepted.
+
+## Input contract
+
+Use a JSON object containing exactly these fields:
+
+| Field | Contract |
+| --- | --- |
+| tasks | Array of objects, each with unique `id`, `depends_on` (unique task IDs), `requires` (unique capability labels), and nonnegative integer `cost` (estimated allocation units) |
+| workers | Array of unique `id`, `capabilities` (unique labels), and positive integer `slots` |
+| accepted | Task IDs whose results the independent supervisor has accepted |
+| terminal | Task IDs whose work was finally rejected/cancelled; descendants cannot be assigned |
+| running | Object mapping in-flight task IDs to exact worker IDs |
+| remaining_budget | Nonnegative integer allocation budget already excluding reserved running work |
+
+IDs and capability labels use letters, numbers, dot, underscore, hyphen or colon; IDs begin with a letter or number, maximum 128 characters. Nothing in a task configuration is executed. Capability labels describe eligibility, not permission grants. A malformed or contradictory input returns INVALID with exit status 2.
+
+## How it works
+
+The planner rejects duplicate identifiers, unknown dependencies, cycles, contradictory states and over-capacity running assignments. It sorts tasks by ID, reserves existing worker slots, requires accepted dependencies, skips terminal-task descendants, favors the eligible worker with the fewest capability labels, and decrements the supplied budget for every proposal. A stable tie-break makes identical inputs reproducible. It is a greedy planner, not a globally optimized scheduler.
+
+Output includes `assignments`, estimated `remaining_budget`, `blocked` reasons, and `expected_task_ids`. PLANNED means proposals exist; WAITING means running work remains; COMPLETE means all tasks were accepted; BLOCKED means no assignments are currently eligible. None means that a model executed or that permissions were granted.
+
+### Resume a real agent workflow
+
+1. Define a scoped task graph and allowed worker labels.
+2. Run the planner. A separate supervisor checks actual RAM, quota, tool permissions, safety and reservations before dispatching. This input is a snapshot; use an external lock or transaction if multiple planners can race.
+3. Execute only authorized assignments using your chosen worker adapter. Record independently reviewed outcomes and actual cost in the manager, not this planner.
+4. Save expected IDs from this exact wave, and verify receipts with [Local AI Receipt Check](https://github.com/ashirpcorp-creator/local-ai-receipt-check). That utility checks receipt coverage/format, not truth of recorded artifacts.
+5. Change state to accepted only after real verification; update terminal failures, running work, and remaining allocation budget from the supervisor; run again.
+
+```sh
+# Captures the proposed task-ID list for receipt coverage:
+python agent_workplan.py example.json --expected-only > expected.json
+# After independently reviewed work exists, from a sibling installed checkout:
+python ../local-ai-receipt-check/receipt_check.py reviewed.jsonl --expected expected.json
+```
+
+[Skill Manifest Preflight](https://github.com/ashirpcorp-creator/skill-manifest-preflight) is a separate metadata screening tool for proposed agent tools. Neither project grants or transfers access.
+
+## Limits
+
+No model calls, task dispatch, automatic retries, filesystem modifications, credential access, permission grants, resource monitoring, or learning. Cost units are provided estimates, not measured API spend. A proposal alone is not evidence that work is complete, a receipt is truthful or a worker is trustworthy. Human/manager control remains independent.
+
+MIT license. Reproducible bug reports and suggestions are welcome.

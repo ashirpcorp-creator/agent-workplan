@@ -1,0 +1,51 @@
+{
+  "tasks": [
+    {
+      "id": "inspect",
+      "depends_on": [],
+      "requires": [
+        "read"
+      ],
+      "cost": 2
+    },
+    {
+      "id": "evaluate",
+      "depends_on": [],
+      "requires": [
+        "reason"
+      ],
+      "cost": 3
+    },
+    {
+      "id": "report",
+      "depends_on": [
+        "inspect",
+        "evaluate"
+      ],
+      "requires": [
+        "reason"
+      ],
+      "cost": 2
+    }
+  ],
+  "workers": [
+    {
+      "id": "reader",
+      "capabilities": [
+        "read"
+      ],
+      "slots": 1
+    },
+    {
+      "id": "analyst",
+      "capabilities": [
+        "reason"
+      ],
+      "slots": 1
+    }
+  ],
+  "accepted": [],
+  "terminal": [],
+  "running": {},
+  "remaining_budget": 7
+}
